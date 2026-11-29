@@ -25,6 +25,7 @@ Repositorio con ejercicios prácticos de **Electiva V**, enfocados en interfaces
 | [`16-flask-mysql-users`](./16-flask-mysql-users) | CRUD de usuarios con Flask y MySQL |
 | [`17-flask-auth-products`](./17-flask-auth-products) | App con Bootstrap, autenticación, productos y API REST en Flask |
 | [`18-analisis-ventas`](./18-analisis-ventas) | Dashboard interactivo de ventas con Python, Streamlit, pandas y Plotly |
+| [`19-visualizacion-youtube`](./19-visualizacion-youtube) | Dashboard interactivo de videos en tendencia con Python, Streamlit, pandas y Plotly |
 
 ## Stack común
 
