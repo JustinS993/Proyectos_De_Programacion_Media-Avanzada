@@ -26,6 +26,7 @@ Repositorio con ejercicios prácticos de **Electiva V**, enfocados en interfaces
 | [`17-flask-auth-products`](./17-flask-auth-products) | App con Bootstrap, autenticación, productos y API REST en Flask |
 | [`18-analisis-ventas`](./18-analisis-ventas) | Dashboard interactivo de ventas con Python, Streamlit, pandas y Plotly |
 | [`19-visualizacion-youtube`](./19-visualizacion-youtube) | Dashboard interactivo de videos en tendencia con Python, Streamlit, pandas y Plotly |
+| [`20-mesa-sonido-p5`](./20-mesa-sonido-p5) | Mesa de sonido interactiva con Python, p5.js y Web Audio API |
 
 ## Stack común
 
@@ -35,6 +36,7 @@ Repositorio con ejercicios prácticos de **Electiva V**, enfocados en interfaces
 - **Vite 8** (desarrollo web)
 - **ESLint** para calidad de código
 - **Python**, **Streamlit**, **pandas** y **Plotly** para análisis de datos
+- **p5.js** y **Web Audio API** para experiencias web interactivas con sonido
 
 Los `node_modules` y la carpeta `dist` no se versionan; en cada proyecto debes ejecutar `npm install` antes de desarrollar o compilar.
 
@@ -416,3 +418,25 @@ python -m http.server 8000
 ```
 
 Abre <http://localhost:8000> en un navegador moderno. Para enlaces de otros sitios se requiere que el servidor permita CORS; los enlaces de archivos wiki.gg se resuelven usando la API de MediaWiki.
+
+---
+
+## 20 — Sonora: mesa de sonido interactiva (Python y p5.js)
+
+Aplicación web para tocar ocho efectos sintetizados, experimentar con ritmos y visualizar en tiempo real cómo responde el audio. Los controles funcionan con botones o con las teclas `Q`, `W`, `E`, `R`, `A`, `S`, `D` y `F`.
+
+### Qué practica
+
+- **p5.js**: dibujo de un visualizador radial y una onda animada.
+- **Web Audio API**: síntesis de sonidos, filtros, envolventes y control de volumen.
+- **Python**: servidor HTTP local con la biblioteca estándar, sin instalaciones extra.
+- **Accesibilidad y responsive design**: controles etiquetados, atajos de teclado e interfaz adaptable.
+
+### Cómo ejecutarlo
+
+```powershell
+cd 20-mesa-sonido-p5
+python server.py
+```
+
+Abre <http://127.0.0.1:8000>. p5.js y las fuentes se cargan desde CDN, por lo que se requiere conexión a internet. Pulsa cualquier pad una vez para habilitar el audio en el navegador.

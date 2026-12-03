@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#201b31">
+  <meta name="description" content="Una mesa de sonido interactiva para tocar, explorar ritmos y crear con audio.">
+  <title>Sonora — Mesa de sonido</title>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.3/p5.min.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="sketch.js" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Sonora, inicio">
+        <span class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </span>
+        <span>sonora<span class="brand-period">.</span></span>
+      </a>
+      <div class="topbar-meta">
+        <span class="live-indicator" aria-hidden="true"></span>
+        <span>LABORATORIO DE SONIDO</span>
+      </div>
+      <a class="about-link" href="#instrucciones">¿Cómo se toca? <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <main>
+      <section class="intro" aria-labelledby="page-title">
+        <div class="intro-copy">
+          <p class="eyebrow"><span>01</span> · TU ESPACIO PARA JUGAR</p>
+          <h1 id="page-title">Pulsa algo.<br><span>Que suene.</span></h1>
+          <p class="intro-description">
+            Ocho sonidos, un lienzo y ninguna regla. Toca los pads o usa tu teclado
+            para armar tu propio ritmo.
+          </p>
+        </div>
+        <div class="intro-stamp" aria-label="Ocho sonidos disponibles">
+          <span class="stamp-number">08</span>
+          <span class="stamp-label">SONIDOS<br>LISTOS PARA TI</span>
+          <span class="stamp-star" aria-hidden="true">✳</span>
+        </div>
+      </section>
+
+      <section class="studio" aria-label="Mesa de sonido">
+        <div class="studio-heading">
+          <div class="studio-title">
+            <span class="section-marker" aria-hidden="true">A</span>
+            <div>
+              <p class="eyebrow">MESA DE SONIDO</p>
+              <h2>Tu mini estudio</h2>
+            </div>
+          </div>
+          <div class="studio-status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="audio-status" role="status" aria-live="polite">AUDIO EN ESPERA</span>
+          </div>
+        </div>
+
+        <div class="studio-grid">
+          <section class="pad-panel" aria-labelledby="pads-title">
+            <div class="panel-heading">
+              <div>
+                <h3 id="pads-title">Los pads</h3>
+                <p>Un toque y el sonido es tuyo.</p>
+              </div>
+              <span class="pad-count">08 / 08</span>
+            </div>
+            <div class="pads-grid" id="pads-grid" aria-label="Pads de sonido"></div>
+            <div class="volume-row">
+              <label for="volume">VOLUMEN</label>
+              <span class="volume-icon" aria-hidden="true">◖</span>
+              <input id="volume" type="range" min="0" max="100" value="65" aria-label="Volumen maestro">
+              <output id="volume-value" for="volume">65%</output>
+              <button id="mute-button" class="mute-button" type="button" aria-pressed="false" aria-label="Silenciar audio">SILENCIO</button>
+            </div>
+          </section>
+
+          <section class="visual-panel" aria-labelledby="visual-title">
+            <div class="visual-heading">
+              <div>
+                <p class="eyebrow">RESPUESTA EN TIEMPO REAL</p>
+                <h3 id="visual-title">El sonido toma forma</h3>
+              </div>
+              <span class="visual-tag"><span aria-hidden="true">✳</span> p5.js</span>
+            </div>
+            <div id="visualizer" class="visualizer" role="img" aria-label="Visualización animada del audio"></div>
+            <div class="visual-footer">
+              <span><span class="visual-dot" aria-hidden="true"></span> ONDA DE AUDIO</span>
+              <span id="trigger-count">0 TOQUES</span>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="play-note" aria-label="Consejo creativo">
+        <span class="play-note-icon" aria-hidden="true">✳</span>
+        <p>No hace falta saber música. <strong>Solo sigue la curiosidad.</strong></p>
+        <span class="play-note-decoration" aria-hidden="true">↗</span>
+      </section>
+
+      <section id="instrucciones" class="instructions">
+        <div class="instruction-title">
+          <p class="eyebrow">02 · GUÍA RÁPIDA</p>
+          <h2>Es más fácil<br>que hacer play.</h2>
+        </div>
+        <div class="instruction-steps">
+          <article class="instruction-step">
+            <span class="step-number">01</span>
+            <div>
+              <h3>Elige tu sonido</h3>
+              <p>Hay percusión, bajos y efectos para mezclar como quieras.</p>
+            </div>
+          </article>
+          <article class="instruction-step">
+            <span class="step-number">02</span>
+            <div>
+              <h3>Toca o pulsa</h3>
+              <p>Haz clic en un pad o usa sus teclas <kbd>Q</kbd> a <kbd>F</kbd>.</p>
+            </div>
+          </article>
+          <article class="instruction-step">
+            <span class="step-number">03</span>
+            <div>
+              <h3>Siente la onda</h3>
+              <p>Sube o baja el volumen y mira cómo reacciona el visualizador.</p>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <a class="brand footer-brand" href="#" aria-label="Sonora, inicio">
+        <span class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </span>
+        <span>sonora<span class="brand-period">.</span></span>
+      </a>
+      <p>HECHO PARA JUGAR · AUDIO CREADO EN TU NAVEGADOR</p>
+      <span class="footer-note">DALE AL RITMO <span aria-hidden="true">✳</span></span>
+    </footer>
+  </div>
+</body>
+</html>
