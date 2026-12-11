@@ -1,5 +1,18 @@
 # React + TypeScript + Vite
 
+## Simulador de ordenamiento
+
+Inicia la aplicación con `npm ci` y `npm run dev`. Bubble, selection,
+insertion, quick, merge, heap y radix sort se ejecutan en Web Workers para
+mantener la interfaz disponible; puedes detener una ejecución desde el control
+de ordenamiento.
+
+El historial de `localStorage` se valida al cargar y conserva como máximo 20
+resultados. La grabación de GIF limita cada ejecución a 120 capturas, separadas
+por al menos 250 ms, para controlar el uso de memoria y el trabajo de render.
+Las capturas pendientes se descartan al detener la grabación. GIFSHOT no ofrece
+cancelación de una codificación ya iniciada; en ese caso se descarta su resultado.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

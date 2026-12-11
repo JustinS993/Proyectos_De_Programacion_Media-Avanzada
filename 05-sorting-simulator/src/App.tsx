@@ -1,511 +1,451 @@
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Play, Pause, RotateCcw, Zap, Settings2, Split, Download, History, BarChart3 } from 'lucide-react';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-import gifshot from 'gifshot';
-import html2canvas from 'html2canvas';
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  BarChart3,
+  Download,
+  History,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings2,
+  Split,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react'
+import gifshot from 'gifshot'
+import html2canvas from 'html2canvas'
+import { SortVisualizer } from './components/SortVisualizer'
+import {
+  ALGORITHMS,
+  isSortAlgorithm,
+} from './algorithms/sortingAlgorithms'
+import type {
+  SortAlgorithm,
+  SortOperation,
+} from './algorithms/sortingAlgorithms'
+import type {
+  SortWorkerRequest,
+  SortWorkerResponse,
+} from './algorithms/sortWorkerProtocol'
+import {
+  MAX_HISTORY_ITEMS,
+  readSortHistory,
+  SORT_HISTORY_KEY,
+} from './algorithms/sortHistory'
+import type { SortHistoryItem } from './algorithms/sortHistory'
+import { cn } from './utils/cn'
+import type { Bar, BarStatus } from './types'
 
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
+const INITIAL_COUNT = 30
+const MIN_VALUE = 10
+const MAX_VALUE = 100
+const MAX_RECORDING_FRAMES = 120
+const FRAME_CAPTURE_INTERVAL_MS = 250
+
+interface SortResult {
+  steps: number
+  timeMs: number
 }
 
-type BarStatus = 'default' | 'comparing' | 'swapping' | 'sorted';
-
-interface Bar {
-  value: number;
-  status: BarStatus;
-  id: number;
+function generateArray(size = INITIAL_COUNT): Bar[] {
+  return Array.from({ length: size }, (_, index) => ({
+    value: Math.floor(Math.random() * (MAX_VALUE - MIN_VALUE + 1) + MIN_VALUE),
+    status: 'default',
+    id: index,
+  }))
 }
 
-interface SortHistoryItem {
-  id: string;
-  algorithm: string;
-  arraySize: number;
-  timeMs: number;
-  steps: number;
-  timestamp: Date;
+function loadSavedHistory() {
+  try {
+    return readSortHistory(window.localStorage)
+  } catch {
+    return {
+      items: [],
+      error: 'No se pudo acceder al historial del navegador.',
+    }
+  }
 }
 
-const INITIAL_COUNT = 30;
-const MIN_VALUE = 10;
-const MAX_VALUE = 100;
+function waitForStep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
 
-const ALGORITHMS = [
-  'bubble', 'selection', 'insertion', 'quick', 'merge', 'heap', 'radix'
-] as const;
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', handleAbort)
+      resolve()
+    }, ms)
+    const handleAbort = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', handleAbort)
+      resolve()
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+  })
+}
 
 export default function App() {
-  const [bars1, setBars1] = useState<Bar[]>([]);
-  const [bars2, setBars2] = useState<Bar[]>([]);
-  const [isSorting, setIsSorting] = useState(false);
-  const [speed, setSpeed] = useState(50);
-  const [algorithm1, setAlgorithm1] = useState<(typeof ALGORITHMS)[number]>('bubble');
-  const [algorithm2, setAlgorithm2] = useState<(typeof ALGORITHMS)[number]>('quick');
-  const [showComparison, setShowComparison] = useState(false);
-  const [history, setHistory] = useState<SortHistoryItem[]>([]);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingFrames, setRecordingFrames] = useState<string[]>([]);
+  const [bars1, setBars1] = useState<Bar[]>(generateArray)
+  const [bars2, setBars2] = useState<Bar[]>(generateArray)
+  const [isSorting, setIsSorting] = useState(false)
+  const [speed, setSpeed] = useState(50)
+  const [algorithm1, setAlgorithm1] = useState<SortAlgorithm>('bubble')
+  const [algorithm2, setAlgorithm2] = useState<SortAlgorithm>('quick')
+  const [showComparison, setShowComparison] = useState(false)
+  const [savedHistory] = useState(loadSavedHistory)
+  const [history, setHistory] = useState<SortHistoryItem[]>(savedHistory.items)
+  const [historyError, setHistoryError] = useState<string | null>(savedHistory.error)
+  const [isRecording, setIsRecording] = useState(false)
+  const [recordingFrameCount, setRecordingFrameCount] = useState(0)
+  const [isExportingGif, setIsExportingGif] = useState(false)
+  const [recordingError, setRecordingError] = useState<string | null>(null)
 
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const visualizerRef1 = useRef<HTMLDivElement>(null);
-  const visualizerRef2 = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null)
+  const workersRef = useRef(new Set<Worker>())
+  const captureRootRef = useRef<HTMLDivElement>(null)
+  const historyRef = useRef<SortHistoryItem[]>(savedHistory.items)
+  const framesRef = useRef<string[]>([])
+  const recordingActiveRef = useRef(false)
+  const recordingGenerationRef = useRef(0)
+  const lastFrameCaptureAtRef = useRef(0)
+  const frameCapturePendingRef = useRef(false)
+  const gifExportGenerationRef = useRef(0)
 
-  const generateArray = (size = INITIAL_COUNT): Bar[] => {
-    return Array.from({ length: size }, (_, i) => ({
-      value: Math.floor(Math.random() * (MAX_VALUE - MIN_VALUE + 1) + MIN_VALUE),
-      status: 'default' as BarStatus,
-      id: Math.random()
-    }));
-  };
-
-  const resetArrays = () => {
-    if (isSorting) {
-      abortControllerRef.current?.abort();
-      setIsSorting(false);
-    }
-    const newArr = generateArray();
-    setBars1(newArr);
-    if (showComparison) {
-      setBars2([...newArr]);
-    }
-  };
-
-  useEffect(() => {
-    resetArrays();
-    const savedHistory = localStorage.getItem('sortHistory');
-    if (savedHistory) {
-      setHistory(JSON.parse(savedHistory).map((item: any) => ({ ...item, timestamp: new Date(item.timestamp) })));
-    }
-  }, [showComparison]);
-
-  const saveHistory = (item: SortHistoryItem) => {
-    const newHistory = [item, ...history].slice(0, 20);
-    setHistory(newHistory);
-    localStorage.setItem('sortHistory', JSON.stringify(newHistory));
-  };
-
-  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-  const recordFrame = async () => {
-    if (!isRecording) return;
+  const saveHistory = useCallback((item: SortHistoryItem) => {
+    const nextHistory = [item, ...historyRef.current].slice(0, MAX_HISTORY_ITEMS)
+    historyRef.current = nextHistory
+    setHistory(nextHistory)
     try {
-      const canvas = await html2canvas(document.body, { backgroundColor: '#0f172a' });
-      setRecordingFrames(prev => [...prev, canvas.toDataURL('image/png')]);
+      window.localStorage.setItem(SORT_HISTORY_KEY, JSON.stringify(nextHistory))
+      setHistoryError(null)
+    } catch {
+      setHistoryError('No se pudo guardar el historial en el almacenamiento local.')
+    }
+  }, [])
+
+  const recordFrame = useCallback(async () => {
+    if (
+      !recordingActiveRef.current
+      || frameCapturePendingRef.current
+      || framesRef.current.length >= MAX_RECORDING_FRAMES
+      || Date.now() - lastFrameCaptureAtRef.current < FRAME_CAPTURE_INTERVAL_MS
+    ) {
+      return
+    }
+
+    const root = captureRootRef.current
+    if (!root) return
+
+    const generation = recordingGenerationRef.current
+    frameCapturePendingRef.current = true
+    lastFrameCaptureAtRef.current = Date.now()
+    try {
+      const canvas = await html2canvas(root, {
+        backgroundColor: '#0f172a',
+        scale: 0.6,
+        logging: false,
+        useCORS: true,
+      })
+      if (generation !== recordingGenerationRef.current) return
+
+      framesRef.current = [...framesRef.current, canvas.toDataURL('image/png')]
+      setRecordingFrameCount(framesRef.current.length)
+      if (framesRef.current.length >= MAX_RECORDING_FRAMES) {
+        recordingActiveRef.current = false
+        setIsRecording(false)
+        setRecordingError(`Se alcanzó el límite de ${MAX_RECORDING_FRAMES} frames.`)
+      }
     } catch (error) {
-      console.error('Frame capture failed:', error);
+      if (generation === recordingGenerationRef.current) {
+        setRecordingError(
+          error instanceof Error ? `No se pudo capturar el frame: ${error.message}` : 'No se pudo capturar el frame.',
+        )
+      }
+    } finally {
+      frameCapturePendingRef.current = false
     }
-  };
+  }, [])
 
-  const exportGIF = async () => {
-    if (recordingFrames.length === 0) return alert('No frames to export');
+  const cancelPendingRecording = useCallback(() => {
+    recordingActiveRef.current = false
+    recordingGenerationRef.current++
+    setIsRecording(false)
+  }, [])
 
-    gifshot.createGIF({
-      images: recordingFrames,
-      gifWidth: 1200,
-      gifHeight: 600,
-      interval: 0.1,
-      numFrames: recordingFrames.length,
-      sampleInterval: 1,
-      numWorkers: 2,
-      backgroundColor: '#0f172a',
-      fontWeight: 'bold',
-      fontFamily: 'Arial',
-      frameDuration: 10,
-      onProgress: (captureProgress) => {
-        console.log(`GIF export progress: ${captureProgress}`);
-      },
-      onComplete: (obj) => {
-        if (!obj.error) {
-          const image = obj.image;
-          const anchor = document.createElement('a');
-          anchor.href = image;
-          anchor.download = `sorting-${Date.now()}.gif`;
-          anchor.click();
-        }
-      }
-    });
-  };
+  const animateOperation = useCallback(async (
+    operation: SortOperation,
+    bars: Bar[],
+    setBars: React.Dispatch<React.SetStateAction<Bar[]>>,
+    signal: AbortSignal,
+    delay: number,
+  ) => {
+    if (signal.aborted) return
 
-  const swap = async (array: Bar[], i: number, j: number, setFn: React.Dispatch<React.SetStateAction<Bar[]>>) => {
-    const temp = array[i];
-    array[i] = array[j];
-    array[j] = temp;
-    array[i].status = 'swapping';
-    array[j].status = 'swapping';
-    setFn([...array]);
-    await sleep(101 - speed);
-    await recordFrame();
-    array[i].status = 'default';
-    array[j].status = 'default';
-    setFn([...array]);
-  };
-
-  const bubbleSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-    const n = array.length;
-
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n - i - 1; j++) {
-        if (signal.aborted) return;
-
-        array[j].status = 'comparing';
-        array[j + 1].status = 'comparing';
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-        steps++;
-
-        if (array[j].value > array[j + 1].value) {
-          await swap(array, j, j + 1, setFn);
-          steps++;
-        }
-        array[j].status = 'default';
-        array[j + 1].status = 'default';
-      }
-      array[n - i - 1].status = 'sorted';
-      setFn([...array]);
-      await recordFrame();
+    const affectedIndices = operation.type === 'write'
+      ? [operation.index]
+      : operation.indices
+    if (operation.type === 'swap') {
+      const [left, right] = operation.indices
+      ;[bars[left].value, bars[right].value] = [bars[right].value, bars[left].value]
+    } else if (operation.type === 'write') {
+      bars[operation.index].value = operation.value
     }
-    return steps;
-  };
 
-  const selectionSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-    const n = array.length;
-    for (let i = 0; i < n; i++) {
-      let minIdx = i;
-      array[i].status = 'comparing';
-      setFn([...array]);
-      await sleep(101 - speed);
-      await recordFrame();
+    const activeStatus: BarStatus = operation.type === 'compare' ? 'comparing' : 'swapping'
+    for (const index of affectedIndices) bars[index].status = activeStatus
+    setBars([...bars])
+    await recordFrame()
+    await waitForStep(delay, signal)
+    if (signal.aborted) return
 
-      for (let j = i + 1; j < n; j++) {
-        if (signal.aborted) return;
-        steps++;
-        array[j].status = 'comparing';
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-
-        if (array[j].value < array[minIdx].value) {
-          if (minIdx !== i) array[minIdx].status = 'default';
-          minIdx = j;
-          array[minIdx].status = 'swapping';
-        } else {
-          array[j].status = 'default';
-        }
-      }
-      if (minIdx !== i) {
-        await swap(array, i, minIdx, setFn);
-        steps++;
-      }
-      array[i].status = 'sorted';
-      setFn([...array]);
-      await recordFrame();
+    for (const index of affectedIndices) {
+      if (bars[index].status !== 'sorted') bars[index].status = 'default'
     }
-    return steps;
-  };
+    setBars([...bars])
+  }, [recordFrame])
 
-  const insertionSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-    const n = array.length;
-    for (let i = 1; i < n; i++) {
-      let j = i;
-      while (j > 0 && array[j - 1].value > array[j].value) {
-        if (signal.aborted) return;
-        steps++;
-        await swap(array, j, j - 1, setFn);
-        j--;
-      }
-      setFn([...array]);
-      await recordFrame();
+  const runWorkerSort = useCallback((
+    algorithm: SortAlgorithm,
+    bars: Bar[],
+    setBars: React.Dispatch<React.SetStateAction<Bar[]>>,
+    signal: AbortSignal,
+    delay: number,
+  ): Promise<SortResult | null> => new Promise((resolve, reject) => {
+    const id = crypto.randomUUID()
+    const worker = new Worker(
+      new URL('./algorithms/sort.worker.ts', import.meta.url),
+      { type: 'module' },
+    )
+    workersRef.current.add(worker)
+    const startedAt = performance.now()
+    let finished = false
+
+    const cleanup = () => {
+      if (finished) return
+      finished = true
+      signal.removeEventListener('abort', abortRun)
+      worker.terminate()
+      workersRef.current.delete(worker)
     }
-    array.forEach(b => b.status = 'sorted');
-    setFn([...array]);
-    await recordFrame();
-    return steps;
-  };
-
-  const quickSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-    const partition = async (low: number, high: number): Promise<number> => {
-      const pivot = array[high];
-      pivot.status = 'comparing';
-      setFn([...array]);
-      await sleep(101 - speed);
-      await recordFrame();
-
-      let i = low - 1;
-      for (let j = low; j < high; j++) {
-        if (signal.aborted) return -1;
-        steps++;
-        array[j].status = 'comparing';
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-
-        if (array[j].value < pivot.value) {
-          i++;
-          await swap(array, i, j, setFn);
-          steps++;
-        }
-        array[j].status = 'default';
-      }
-      if (i + 1 !== high) {
-        await swap(array, i + 1, high, setFn);
-        steps++;
-      }
-      array[i + 1].status = 'sorted';
-      setFn([...array]);
-      await recordFrame();
-      return i + 1;
-    };
-
-    const sort = async (low: number, high: number) => {
-      if (low < high && !signal.aborted) {
-        const pi = await partition(low, high);
-        if (pi === -1) return;
-        await sort(low, pi - 1);
-        await sort(pi + 1, high);
-      }
-    };
-
-    await sort(0, array.length - 1);
-    array.forEach(b => b.status = 'sorted');
-    setFn([...array]);
-    await recordFrame();
-    return steps;
-  };
-
-  const mergeSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-
-    const merge = async (left: number, mid: number, right: number) => {
-      const leftArr = array.slice(left, mid + 1);
-      const rightArr = array.slice(mid + 1, right + 1);
-      let i = 0, j = 0, k = left;
-
-      while (i < leftArr.length && j < rightArr.length && !signal.aborted) {
-        steps++;
-        array[left + i].status = 'comparing';
-        array[mid + 1 + j].status = 'comparing';
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-
-        if (leftArr[i].value <= rightArr[j].value) {
-          array[k] = leftArr[i];
-          i++;
-        } else {
-          array[k] = rightArr[j];
-          j++;
-        }
-        array[k].status = 'swapping';
-        k++;
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-      }
-
-      while (i < leftArr.length && !signal.aborted) {
-        array[k] = leftArr[i];
-        i++;
-        k++;
-        setFn([...array]);
-        await recordFrame();
-      }
-      while (j < rightArr.length && !signal.aborted) {
-        array[k] = rightArr[j];
-        j++;
-        k++;
-        setFn([...array]);
-        await recordFrame();
-      }
-    };
-
-    const sort = async (left: number, right: number) => {
-      if (left < right && !signal.aborted) {
-        const mid = Math.floor((left + right) / 2);
-        await sort(left, mid);
-        await sort(mid + 1, right);
-        await merge(left, mid, right);
-      }
-    };
-    await sort(0, array.length - 1);
-    array.forEach(b => b.status = 'sorted');
-    setFn([...array]);
-    await recordFrame();
-    return steps;
-  };
-
-  const heapSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-    const heapify = async (n: number, i: number) => {
-      let largest = i;
-      let l = 2 * i + 1;
-      let r = 2 * i + 2;
-
-      if (l < n) {
-        steps++;
-        array[l].status = 'comparing';
-        if (r < n) array[r].status = 'comparing';
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-
-        if (array[l].value > array[largest].value) largest = l;
-      }
-      if (r < n && array[r].value > array[largest].value) largest = r;
-
-      if (l < n) array[l].status = 'default';
-      if (r < n) array[r].status = 'default';
-
-      if (largest !== i) {
-        await swap(array, i, largest, setFn);
-        steps++;
-        await heapify(n, largest);
-      }
-    };
-
-    const n = array.length;
-    for (let i = Math.floor(n / 2) - 1; i >= 0; i--) {
-      if (signal.aborted) return steps;
-      await heapify(n, i);
+    const abortRun = () => {
+      const cancelMessage: SortWorkerRequest = { type: 'cancel', id }
+      worker.postMessage(cancelMessage)
+      cleanup()
+      resolve(null)
     }
-    for (let i = n - 1; i >= 0; i--) {
-      if (signal.aborted) return steps;
-      await swap(array, 0, i, setFn);
-      steps++;
-      array[i].status = 'sorted';
-      setFn([...array]);
-      await recordFrame();
-      await heapify(i, 0);
+    const failRun = (error: Error) => {
+      const cancelMessage: SortWorkerRequest = { type: 'cancel', id }
+      worker.postMessage(cancelMessage)
+      cleanup()
+      reject(error)
     }
-    return steps;
-  };
 
-  const radixSort = async (array: Bar[], setFn: React.Dispatch<React.SetStateAction<Bar[]>>, signal: AbortSignal) => {
-    let steps = 0;
-    const getMax = () => {
-      let max = 0;
-      for (let i = 0; i < array.length; i++) {
-        if (array[i].value > max) max = array[i].value;
-      }
-      return max;
-    };
-
-    const countingSort = async (exp: number) => {
-      const output = new Array(array.length);
-      const count = new Array(10).fill(0);
-
-      for (let i = 0; i < array.length; i++) {
-        steps++;
-        count[Math.floor(array[i].value / exp) % 10]++;
-      }
-      for (let i = 1; i < 10; i++) {
-        count[i] += count[i - 1];
-      }
-
-      for (let i = array.length - 1; i >= 0; i--) {
-        if (signal.aborted) return;
-        steps++;
-        const idx = Math.floor(array[i].value / exp) % 10;
-        output[count[idx] - 1] = array[i];
-        count[idx]--;
-      }
-
-      for (let i = 0; i < array.length; i++) {
-        array[i] = output[i];
-        array[i].status = 'comparing';
-        setFn([...array]);
-        await sleep(101 - speed);
-        await recordFrame();
-        array[i].status = 'default';
-      }
-    };
-
-    const max = getMax();
-    for (let exp = 1; Math.floor(max / exp) > 0; exp *= 10) {
-      if (signal.aborted) return steps;
-      await countingSort(exp);
+    signal.addEventListener('abort', abortRun, { once: true })
+    worker.onerror = (event) => {
+      event.preventDefault()
+      failRun(new Error(event.message || 'El Web Worker falló.'))
     }
-    array.forEach(b => b.status = 'sorted');
-    setFn([...array]);
-    await recordFrame();
-    return steps;
-  };
+    worker.onmessage = ({ data }: MessageEvent<SortWorkerResponse>) => {
+      if (finished || data.id !== id) return
+      if (data.type === 'error') {
+        failRun(new Error(data.message))
+        return
+      }
+      if (data.type === 'complete') {
+        bars.forEach((bar) => { bar.status = 'sorted' })
+        setBars([...bars])
+        void recordFrame().finally(() => {
+          cleanup()
+          resolve({ steps: data.steps, timeMs: performance.now() - startedAt })
+        })
+        return
+      }
 
-  const getSorter = (algo: string) => {
-    switch (algo) {
-      case 'bubble': return bubbleSort;
-      case 'selection': return selectionSort;
-      case 'insertion': return insertionSort;
-      case 'quick': return quickSort;
-      case 'merge': return mergeSort;
-      case 'heap': return heapSort;
-      case 'radix': return radixSort;
-      default: return bubbleSort;
+      void animateOperation(data.operation, bars, setBars, signal, delay)
+        .then(() => {
+          if (finished) return
+          if (signal.aborted) {
+            abortRun()
+            return
+          }
+          const continueMessage: SortWorkerRequest = { type: 'continue', id }
+          worker.postMessage(continueMessage)
+        })
+        .catch((error: unknown) => {
+          failRun(error instanceof Error ? error : new Error('No se pudo animar el paso.'))
+        })
     }
-  };
+
+    const startMessage: SortWorkerRequest = {
+      type: 'start',
+      id,
+      algorithm,
+      values: bars.map((bar) => bar.value),
+    }
+    worker.postMessage(startMessage)
+  }), [animateOperation, recordFrame])
+
+  const resetArrays = useCallback(() => {
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = null
+    cancelPendingRecording()
+    const nextArray = generateArray()
+    setBars1(nextArray)
+    setBars2(nextArray.map((bar) => ({ ...bar })))
+    setIsSorting(false)
+    framesRef.current = []
+    setRecordingFrameCount(0)
+    setRecordingError(null)
+  }, [cancelPendingRecording])
+
+  const handleComparisonToggle = () => {
+    if (isSorting) return
+    const nextComparison = !showComparison
+    setShowComparison(nextComparison)
+    const nextArray = generateArray()
+    setBars1(nextArray)
+    setBars2(nextArray.map((bar) => ({ ...bar })))
+  }
 
   const handleSort = async () => {
-    if (isSorting) {
-      abortControllerRef.current?.abort();
-      setIsSorting(false);
-      setIsRecording(false);
-      return;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+      cancelPendingRecording()
+      setBars1((current) => current.map((bar) => ({ ...bar, status: 'default' })))
+      setBars2((current) => current.map((bar) => ({ ...bar, status: 'default' })))
+      setIsSorting(false)
+      return
     }
 
-    setIsSorting(true);
-    setIsRecording(true);
-    setRecordingFrames([]);
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    setIsSorting(true)
+    setRecordingError(null)
+    framesRef.current = []
+    setRecordingFrameCount(0)
+    recordingActiveRef.current = true
+    recordingGenerationRef.current++
+    lastFrameCaptureAtRef.current = 0
+    setIsRecording(true)
 
-    const fresh1 = bars1.map(b => ({ ...b, status: 'default' as BarStatus }));
-    const fresh2 = bars2.map(b => ({ ...b, status: 'default' as BarStatus }));
+    const firstArray = bars1.map((bar) => ({ ...bar, status: 'default' as const }))
+    const secondArray = bars2.map((bar) => ({ ...bar, status: 'default' as const }))
+    setBars1(firstArray)
+    setBars2(secondArray)
+    const delay = 101 - speed
 
-    const sorter1 = getSorter(algorithm1);
-    const sorter2 = getSorter(algorithm2);
+    try {
+      const runs = [
+        runWorkerSort(algorithm1, firstArray, setBars1, controller.signal, delay),
+      ]
+      if (showComparison) {
+        runs.push(runWorkerSort(algorithm2, secondArray, setBars2, controller.signal, delay))
+      }
+      const results = await Promise.all(runs)
+      if (!controller.signal.aborted) {
+        results.forEach((result, index) => {
+          if (!result) return
+          saveHistory({
+            id: crypto.randomUUID(),
+            algorithm: index === 0 ? algorithm1 : algorithm2,
+            arraySize: index === 0 ? firstArray.length : secondArray.length,
+            timeMs: result.timeMs,
+            steps: result.steps,
+            timestamp: new Date().toISOString(),
+          })
+        })
+      }
+    } catch (error) {
+      controller.abort()
+      setRecordingError(error instanceof Error ? error.message : 'No se pudo completar el ordenamiento.')
+      cancelPendingRecording()
+    } finally {
+      recordingActiveRef.current = false
+      setIsRecording(false)
+      setIsSorting(false)
+      if (abortControllerRef.current === controller) abortControllerRef.current = null
+    }
+  }
 
-    const startTime1 = Date.now();
-    const startTime2 = Date.now();
-
-    const promises = [sorter1(fresh1, setBars1, controller.signal)];
-    if (showComparison) {
-      promises.push(sorter2(fresh2, setBars2, controller.signal));
+  const exportGIF = () => {
+    if (isExportingGif) {
+      gifExportGenerationRef.current++
+      setIsExportingGif(false)
+      setRecordingError('Se descartará el resultado; GIFSHOT no permite detener una codificación iniciada.')
+      return
+    }
+    if (framesRef.current.length === 0) {
+      setRecordingError('No hay frames disponibles para exportar.')
+      return
     }
 
-    const results = await Promise.all(promises);
-    const endTime = Date.now();
-
-    saveHistory({
-      id: crypto.randomUUID(),
-      algorithm: algorithm1,
-      arraySize: fresh1.length,
-      timeMs: endTime - startTime1,
-      steps: results[0] || 0,
-      timestamp: new Date()
-    });
-
-    if (showComparison && results[1]) {
-      saveHistory({
-        id: crypto.randomUUID(),
-        algorithm: algorithm2,
-        arraySize: fresh2.length,
-        timeMs: endTime - startTime2,
-        steps: results[1],
-        timestamp: new Date()
-      });
+    const generation = ++gifExportGenerationRef.current
+    setIsExportingGif(true)
+    setRecordingError(null)
+    try {
+      gifshot.createGIF({
+        images: [...framesRef.current],
+        gifWidth: 1200,
+        gifHeight: 600,
+        interval: FRAME_CAPTURE_INTERVAL_MS / 1000,
+        numFrames: framesRef.current.length,
+        sampleInterval: 1,
+        numWorkers: 2,
+        backgroundColor: '#0f172a',
+        fontWeight: 'bold',
+        fontFamily: 'Arial',
+        frameDuration: FRAME_CAPTURE_INTERVAL_MS / 10,
+        onComplete: (result) => {
+          if (generation !== gifExportGenerationRef.current) return
+          setIsExportingGif(false)
+          if (result.error || !result.image) {
+            setRecordingError('No se pudo crear el GIF.')
+            return
+          }
+          const anchor = document.createElement('a')
+          anchor.href = result.image
+          anchor.download = `sorting-${Date.now()}.gif`
+          anchor.click()
+        },
+      })
+    } catch (error) {
+      if (generation === gifExportGenerationRef.current) {
+        setIsExportingGif(false)
+        setRecordingError(
+          error instanceof Error ? `No se pudo iniciar el GIF: ${error.message}` : 'No se pudo iniciar el GIF.',
+        )
+      }
     }
+  }
 
-    setIsSorting(false);
-    setIsRecording(false);
-  };
+  const clearRecording = () => {
+    const wasExportingGif = isExportingGif
+    gifExportGenerationRef.current++
+    setIsExportingGif(false)
+    cancelPendingRecording()
+    framesRef.current = []
+    setRecordingFrameCount(0)
+    setRecordingError(
+      wasExportingGif
+        ? 'Se descartó el resultado; GIFSHOT no permite detener una codificación iniciada.'
+        : null,
+    )
+  }
+
+  useEffect(() => () => {
+    abortControllerRef.current?.abort()
+    recordingActiveRef.current = false
+    recordingGenerationRef.current++
+    gifExportGenerationRef.current++
+    workersRef.current.forEach((worker) => worker.terminate())
+    workersRef.current.clear()
+  }, [])
 
   return (
-    <div className="min-h-screen w-full p-4 md:p-8 flex flex-col items-center gap-6">
+    <div ref={captureRootRef} className="min-h-screen w-full p-4 md:p-8 flex flex-col items-center gap-6">
       <header className="text-center space-y-2">
         <h1 className="text-4xl md:text-5xl font-bold bg-gradient-to-r from-blue-400 via-emerald-400 to-purple-400 bg-clip-text text-transparent">
           Sorting Visualizer Pro
@@ -518,18 +458,17 @@ export default function App() {
           <div className="flex items-center gap-2">
             <Settings2 className="w-5 h-5 text-blue-400" />
             <select
+              aria-label="Algoritmo principal"
               className="bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
               value={algorithm1}
-              onChange={(e) => setAlgorithm1(e.target.value as any)}
+              onChange={(event) => {
+                if (isSortAlgorithm(event.currentTarget.value)) setAlgorithm1(event.currentTarget.value)
+              }}
               disabled={isSorting}
             >
-              <option value="bubble">Bubble</option>
-              <option value="selection">Selection</option>
-              <option value="insertion">Insertion</option>
-              <option value="quick">Quick</option>
-              <option value="merge">Merge</option>
-              <option value="heap">Heap</option>
-              <option value="radix">Radix</option>
+              {ALGORITHMS.map((algorithm) => (
+                <option key={algorithm} value={algorithm}>{algorithm[0].toUpperCase() + algorithm.slice(1)}</option>
+              ))}
             </select>
           </div>
 
@@ -537,18 +476,17 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="text-slate-400">VS</span>
               <select
+                aria-label="Algoritmo de comparación"
                 className="bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500"
                 value={algorithm2}
-                onChange={(e) => setAlgorithm2(e.target.value as any)}
+                onChange={(event) => {
+                  if (isSortAlgorithm(event.currentTarget.value)) setAlgorithm2(event.currentTarget.value)
+                }}
                 disabled={isSorting}
               >
-                <option value="bubble">Bubble</option>
-                <option value="selection">Selection</option>
-                <option value="insertion">Insertion</option>
-                <option value="quick">Quick</option>
-                <option value="merge">Merge</option>
-                <option value="heap">Heap</option>
-                <option value="radix">Radix</option>
+                {ALGORITHMS.map((algorithm) => (
+                  <option key={algorithm} value={algorithm}>{algorithm[0].toUpperCase() + algorithm.slice(1)}</option>
+                ))}
               </select>
             </div>
           )}
@@ -556,12 +494,14 @@ export default function App() {
 
         <div className="flex items-center gap-4">
           <button
-            onClick={() => { setShowComparison(!showComparison); resetArrays(); }}
+            type="button"
+            onClick={handleComparisonToggle}
+            disabled={isSorting}
             className={cn(
-              "flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all",
+              'flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all disabled:opacity-50',
               showComparison
-                ? "bg-purple-600 text-white shadow-purple-900/20"
-                : "bg-slate-700 hover:bg-slate-600 text-slate-200"
+                ? 'bg-purple-600 text-white shadow-purple-900/20'
+                : 'bg-slate-700 hover:bg-slate-600 text-slate-200',
             )}
           >
             <Split className="w-4 h-4" />
@@ -572,8 +512,12 @@ export default function App() {
         <div className="flex items-center gap-4 flex-1 min-w-[200px]">
           <Zap className="w-5 h-5 text-yellow-400" />
           <input
-            type="range" min="1" max="100" value={speed}
-            onChange={(e) => setSpeed(parseInt(e.target.value))}
+            aria-label="Velocidad"
+            type="range"
+            min="1"
+            max="100"
+            value={speed}
+            onChange={(event) => setSpeed(Number.parseInt(event.currentTarget.value, 10))}
             className="flex-1 accent-blue-500"
           />
           <span className="text-sm font-mono text-slate-400 w-8">{speed}%</span>
@@ -581,86 +525,56 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={handleSort}
+            type="button"
+            onClick={() => void handleSort()}
+            aria-label={isSorting ? 'Detener ordenamiento' : 'Iniciar ordenamiento'}
             className={cn(
-              "flex items-center gap-2 px-6 py-2 rounded-lg font-semibold transition-all",
+              'flex items-center gap-2 px-6 py-2 rounded-lg font-semibold transition-all',
               isSorting
-                ? "bg-red-500/20 text-red-400 border border-red-500/50 hover:bg-red-500/30"
-                : "bg-gradient-to-r from-blue-600 to-emerald-600 text-white hover:opacity-90 shadow-lg"
+                ? 'bg-red-500/20 text-red-400 border border-red-500/50 hover:bg-red-500/30'
+                : 'bg-gradient-to-r from-blue-600 to-emerald-600 text-white hover:opacity-90 shadow-lg',
             )}
           >
             {isSorting ? <><Pause className="w-4 h-4" /> Stop</> : <><Play className="w-4 h-4" /> Start</>}
           </button>
-          <button onClick={resetArrays} className="p-2 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors">
+          <button
+            type="button"
+            onClick={resetArrays}
+            aria-label="Regenerar datos"
+            className="p-2 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors"
+          >
             <RotateCcw className="w-5 h-5" />
           </button>
           <button
+            type="button"
             onClick={exportGIF}
-            disabled={recordingFrames.length === 0}
+            disabled={!isExportingGif && recordingFrameCount === 0}
+            aria-label={isExportingGif ? 'Descartar resultado GIF' : 'Exportar GIF'}
             className="p-2 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
           >
-            <Download className="w-5 h-5" />
+            {isExportingGif ? <X className="w-5 h-5" /> : <Download className="w-5 h-5" />}
+          </button>
+          <button
+            type="button"
+            onClick={clearRecording}
+            disabled={recordingFrameCount === 0 && !isExportingGif}
+            aria-label="Borrar frames grabados"
+            className="p-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+          >
+            <Trash2 className="w-5 h-5" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 w-full max-w-7xl gap-4 flex flex-col md:flex-row">
-        <div className="flex-1 flex flex-col">
-          <div className="text-center text-slate-300 font-semibold mb-2">{algorithm1.charAt(0).toUpperCase() + algorithm1.slice(1)} Sort</div>
-          <div
-            ref={visualizerRef1}
-            className="flex-1 bg-slate-900/50 rounded-2xl border border-slate-800 p-4 flex items-end justify-center gap-1 min-h-[350px]"
-          >
-            <AnimatePresence mode="popLayout">
-              {bars1.map((bar) => (
-                <motion.div
-                  key={bar.id}
-                  layout
-                  initial={{ opacity: 0, scaleY: 0 }}
-                  animate={{ opacity: 1, scaleY: 1, height: `${bar.value}%` }}
-                  exit={{ opacity: 0, scaleY: 0 }}
-                  transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                  className={cn(
-                    "flex-1 rounded-t-sm transition-colors duration-200 min-w-[3px]",
-                    bar.status === 'default' && "bg-blue-500/60",
-                    bar.status === 'comparing' && "bg-yellow-400 shadow-[0_0_15px_rgba(250,204,21,0.5)]",
-                    bar.status === 'swapping' && "bg-red-500 shadow-[0_0_15px_rgba(239,68,68,0.5)]",
-                    bar.status === 'sorted' && "bg-emerald-400/80 shadow-[0_0_10px_rgba(52,211,153,0.3)]"
-                  )}
-                />
-              ))}
-            </AnimatePresence>
-          </div>
-        </div>
+      <div className="w-full max-w-7xl flex items-center justify-between text-sm text-slate-400" aria-live="polite">
+        <span>{isRecording ? `Grabando: ${recordingFrameCount}/${MAX_RECORDING_FRAMES} frames` : `${recordingFrameCount} frames listos para exportar`}</span>
+        {recordingError && <span role="alert" className="text-red-400">{recordingError}</span>}
+      </div>
 
+      <div className="flex-1 w-full max-w-7xl gap-4 flex flex-col md:flex-row">
+        <SortVisualizer bars={bars1} algorithm={algorithm1} />
         {showComparison && (
-          <div className="flex-1 flex flex-col">
-            <div className="text-center text-slate-300 font-semibold mb-2">{algorithm2.charAt(0).toUpperCase() + algorithm2.slice(1)} Sort</div>
-            <div
-              ref={visualizerRef2}
-              className="flex-1 bg-slate-900/50 rounded-2xl border border-slate-800 p-4 flex items-end justify-center gap-1 min-h-[350px]"
-            >
-              <AnimatePresence mode="popLayout">
-                {bars2.map((bar) => (
-                  <motion.div
-                    key={bar.id}
-                    layout
-                    initial={{ opacity: 0, scaleY: 0 }}
-                    animate={{ opacity: 1, scaleY: 1, height: `${bar.value}%` }}
-                    exit={{ opacity: 0, scaleY: 0 }}
-                    transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                    className={cn(
-                      "flex-1 rounded-t-sm transition-colors duration-200 min-w-[3px]",
-                      bar.status === 'default' && "bg-purple-500/60",
-                      bar.status === 'comparing' && "bg-orange-400 shadow-[0_0_15px_rgba(251,146,60,0.5)]",
-                      bar.status === 'swapping' && "bg-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.5)]",
-                      bar.status === 'sorted' && "bg-cyan-400/80 shadow-[0_0_10px_rgba(34,211,238,0.3)]"
-                    )}
-                  />
-                ))}
-              </AnimatePresence>
-            </div>
-          </div>
+          <SortVisualizer bars={bars2} algorithm={algorithm2} comparison />
         )}
       </div>
 
@@ -669,6 +583,7 @@ export default function App() {
           <History className="w-5 h-5 text-yellow-400" />
           Execution History
         </h3>
+        {historyError && <p role="alert" className="mb-3 text-sm text-amber-300">{historyError}</p>}
         {history.length === 0 ? (
           <div className="text-center text-slate-500 py-8">
             <BarChart3 className="w-12 h-12 mx-auto mb-2 opacity-50" />
@@ -678,11 +593,13 @@ export default function App() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {history.map((item) => (
               <div key={item.id} className="bg-slate-900/70 p-4 rounded-xl border border-slate-700">
-                <h4 className="font-bold text-blue-400 mb-2">{item.algorithm.charAt(0).toUpperCase() + item.algorithm.slice(1)}</h4>
+                <h4 className="font-bold text-blue-400 mb-2">
+                  {item.algorithm.charAt(0).toUpperCase() + item.algorithm.slice(1)}
+                </h4>
                 <p className="text-slate-400 text-sm mb-1">Size: {item.arraySize}</p>
                 <p className="text-slate-400 text-sm mb-1">Time: {(item.timeMs / 1000).toFixed(2)}s</p>
                 <p className="text-slate-400 text-sm mb-1">Steps: {item.steps}</p>
-                <p className="text-slate-500 text-xs mt-2">{item.timestamp.toLocaleString()}</p>
+                <p className="text-slate-500 text-xs mt-2">{new Date(item.timestamp).toLocaleString()}</p>
               </div>
             ))}
           </div>
@@ -696,5 +613,5 @@ export default function App() {
         <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-emerald-400" /> <span>Sorted</span></div>
       </footer>
     </div>
-  );
+  )
 }
