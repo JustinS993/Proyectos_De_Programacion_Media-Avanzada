@@ -1,6 +1,9 @@
-import { convertImage } from './converter.js';
 import { makeZip } from './zip.js';
 
+const MAX_FILES = 20;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_PIXELS = 16_000_000;
+const MAX_GIF_DIMENSION = 65_535;
 const fileInput = document.querySelector("#file-input");
 const dropZone = document.querySelector("#drop-zone");
 const queueSection = document.querySelector("#queue-section");
@@ -13,8 +16,12 @@ const progressWrap = document.querySelector("#progress-wrap");
 const progressBar = document.querySelector("#progress-bar");
 const progressTrack = document.querySelector(".progress-track");
 const progressLabel = document.querySelector("#progress-label");
+const cancelButton = document.querySelector("#cancel-conversion");
 const entries = [];
 let converting = false;
+let cancelRequested = false;
+let activeWorker = null;
+let cancelActiveConversion = null;
 
 document.querySelector("#choose-files").addEventListener("click", () => fileInput.click());
 const addMoreButton = document.querySelector("#add-more");
@@ -46,18 +53,34 @@ clearButton.addEventListener("click", () => {
   entries.splice(0, entries.length);
   renderQueue();
 });
-convertButton.addEventListener("click", convertAll);
+convertButton.addEventListener("click", () => convertAll());
+cancelButton.addEventListener("click", cancelConversion);
 downloadAllButton.addEventListener("click", downloadArchive);
 
 function addFiles(files) {
   if (converting) return;
-  const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
-  for (const file of images) {
+  let added = 0;
+  let oversized = 0;
+  for (const file of files) {
+    if (file.size > MAX_FILE_BYTES) {
+      oversized++;
+      continue;
+    }
+    if (entries.length >= MAX_FILES) break;
     entries.push({ file, source: file, result: null, error: null });
+    added++;
   }
   renderQueue();
-  if (files.length > images.length) {
-    setProgressMessage("Se omitieron los archivos que no son imágenes.");
+  if (oversized || files.length > added) {
+    const messages = [];
+    if (oversized) messages.push(`${oversized} archivo${oversized === 1 ? "" : "s"} supera${oversized === 1 ? "" : "n"} el límite de 25 MB`);
+    if (entries.length >= MAX_FILES && files.length > added + oversized) {
+      messages.push(`solo se permiten ${MAX_FILES} archivos en la lista`);
+    }
+    if (files.length > added + oversized) {
+      messages.push("se omitieron los archivos restantes");
+    }
+    setProgressMessage(`${messages.join("; ")}.`);
   }
 }
 
@@ -65,7 +88,9 @@ function addImageLinks() {
   if (converting) return;
   const lines = linksInput.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const invalid = [];
+  let added = 0;
   for (const value of lines) {
+    if (entries.length >= MAX_FILES) break;
     let url;
     try {
       url = new URL(value);
@@ -73,14 +98,20 @@ function addImageLinks() {
       invalid.push(value);
       continue;
     }
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
       invalid.push(value);
       continue;
     }
     const wikiFileTitle = getWikiFileTitle(url);
-    const pathName = wikiFileTitle
-      ? wikiFileTitle.split(":").pop().replace(/_/g, " ")
-      : decodeURIComponent(url.pathname.split("/").pop() || "imagen");
+    let pathName;
+    try {
+      pathName = wikiFileTitle
+        ? wikiFileTitle.split(":").pop().replace(/_/g, " ")
+        : decodeURIComponent(url.pathname.split("/").pop() || "imagen");
+    } catch {
+      invalid.push(value);
+      continue;
+    }
     const name = pathName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") || "imagen";
     entries.push({
       file: { name, size: 0 },
@@ -89,12 +120,16 @@ function addImageLinks() {
       result: null,
       error: null
     });
+    added++;
   }
   linksInput.value = "";
   renderQueue();
+  const messages = [];
   if (invalid.length) {
-    setProgressMessage(`${invalid.length} enlace${invalid.length === 1 ? "" : "s"} no válido${invalid.length === 1 ? "" : "s"}; usa una URL http o https.`);
+    messages.push(`${invalid.length} enlace${invalid.length === 1 ? "" : "s"} no válido${invalid.length === 1 ? "" : "s"}; usa una URL HTTP o HTTPS válida sin credenciales`);
   }
+  if (added < lines.length - invalid.length) messages.push(`solo se permiten ${MAX_FILES} archivos en la lista`);
+  if (messages.length) setProgressMessage(`${messages.join(". ")}.`);
 }
 
 function getWikiFileTitle(url) {
@@ -145,6 +180,15 @@ function renderQueue() {
       download.setAttribute("aria-label", `Descargar ${entry.result.name}`);
       download.addEventListener("click", () => downloadOne(entry.result));
       tools.append(download);
+    } else if (entry.error) {
+      const retry = document.createElement("button");
+      retry.className = "button small";
+      retry.type = "button";
+      retry.textContent = "Reintentar";
+      retry.disabled = converting;
+      retry.setAttribute("aria-label", `Reintentar ${entry.file.name}`);
+      retry.addEventListener("click", () => convertOne(entry));
+      tools.append(retry);
     }
 
     const remove = document.createElement("button");
@@ -164,6 +208,11 @@ function renderQueue() {
   const readyCount = entries.filter((entry) => entry.result).length;
   downloadAllButton.disabled = converting || readyCount === 0;
   convertButton.disabled = converting || entries.length === 0;
+  convertButton.textContent = entries.some((entry) => entry.error && !entry.result)
+    ? "Reintentar errores"
+    : "Convertir a GIF";
+  cancelButton.hidden = !converting;
+  cancelButton.disabled = !converting || cancelRequested;
   clearButton.disabled = converting;
   addMoreButton.disabled = converting;
   addLinksButton.disabled = converting;
@@ -195,37 +244,141 @@ function setProgressMessage(message) {
   progressLabel.textContent = message;
 }
 
-async function convertAll() {
+async function convertAll(selectedEntries = null) {
   if (converting) return;
+  const pending = selectedEntries || entries.filter((entry) => !entry.result);
+  if (!pending.length) return;
   converting = true;
+  cancelRequested = false;
   progressWrap.hidden = false;
   renderQueue();
-  const pending = entries.filter((entry) => !entry.result);
   let completed = 0;
 
   for (const entry of pending) {
+    if (cancelRequested) break;
     try {
-      entry.result = await convertImage(entry);
+      entry.result = await convertEntryInWorker(entry, (frame, frameCount) => {
+        const percent = Math.round(((completed + frame / frameCount) / pending.length) * 100);
+        progressBar.style.width = `${percent}%`;
+        progressTrack.setAttribute("aria-valuenow", String(percent));
+        progressLabel.textContent = `Imagen ${completed + 1} de ${pending.length} · Cuadro ${frame} de ${frameCount} · ${entry.file.name}`;
+      });
       entry.result.name = uniqueGifName(entry.result.name, entry);
       entry.error = null;
     } catch (error) {
+      if (error?.name === "AbortError") break;
       entry.error = error instanceof Error ? error.message : String(error);
       console.error(`No se pudo convertir "${entry.file.name}":`, error);
     }
     completed++;
     renderQueue();
-    setProgress(completed, pending.length, `Procesadas ${completed} de ${pending.length} imágenes`);
+    if (!cancelRequested) {
+      setProgress(completed, pending.length, `Procesadas ${completed} de ${pending.length} imágenes`);
+    }
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
 
   converting = false;
   renderQueue();
   const failed = pending.filter((entry) => entry.error).length;
+  if (cancelRequested) {
+    setProgressMessage(`Conversión cancelada. Se completaron ${completed} de ${pending.length} imágenes.`);
+    return;
+  }
   setProgress(
     pending.length,
     pending.length,
     failed ? `Conversión terminada: ${failed} imagen${failed === 1 ? "" : "es"} no se pudo${failed === 1 ? "" : "ieron"} convertir.` : "Conversión terminada. Tus GIFs están listos para descargar."
   );
+}
+
+function convertOne(entry) {
+  if (converting || entry.result) return;
+  convertAll([entry]);
+}
+
+function convertEntryInWorker(entry, onFrameProgress) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./conversion-worker.js", import.meta.url), { type: "module" });
+    activeWorker = worker;
+    let settled = false;
+    const cleanup = () => {
+      settled = true;
+      worker.terminate();
+      activeWorker = null;
+      cancelActiveConversion = null;
+    };
+    const fail = (error) => {
+      if (settled) return;
+      cleanup();
+      reject(error);
+    };
+    cancelActiveConversion = () => fail(new DOMException("Conversión cancelada.", "AbortError"));
+    worker.addEventListener("message", ({ data }) => {
+      if (data.type === "progress") {
+        onFrameProgress(data.completed, data.total);
+      } else if (data.type === "decode-svg") {
+        decodeSvgImage(data.blob).then((frame) => {
+          if (!settled) worker.postMessage({ type: "svg-frame-data", frames: [frame] }, [frame.pixels.buffer]);
+        }).catch((error) => {
+          if (!settled) {
+            worker.postMessage({
+              type: "svg-decode-failed",
+              error: error instanceof Error ? error.message : String(error)
+            });
+          }
+        });
+      } else if (data.type === "result") {
+        cleanup();
+        resolve({ ...data.result, bytes: new Uint8Array(data.result.bytes) });
+      } else if (data.type === "error") {
+        fail(new Error(data.error));
+      }
+    });
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      fail(new Error("Falló el proceso de conversión en segundo plano."));
+    });
+    worker.postMessage({
+      entry: {
+        file: { name: entry.file.name },
+        source: entry.source,
+        wikiFileTitle: entry.wikiFileTitle
+      }
+    });
+  });
+}
+
+async function decodeSvgImage(blob) {
+  const sourceUrl = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = sourceUrl;
+    await image.decode();
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (!width || !height || width > MAX_GIF_DIMENSION || height > MAX_GIF_DIMENSION
+      || width * height > MAX_IMAGE_PIXELS) {
+      throw new Error("La imagen supera el límite de 16 megapíxeles o tiene dimensiones no válidas.");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("El navegador no pudo preparar la imagen.");
+    context.drawImage(image, 0, 0);
+    return { width, height, pixels: context.getImageData(0, 0, width, height).data, delay: 10 };
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
+
+function cancelConversion() {
+  if (!converting) return;
+  cancelRequested = true;
+  cancelActiveConversion?.();
+  cancelButton.disabled = true;
+  setProgressMessage("Cancelando la conversión…");
 }
 
 function uniqueGifName(name, currentEntry) {

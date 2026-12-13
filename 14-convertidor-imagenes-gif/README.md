@@ -8,9 +8,14 @@ Aplicación web para convertir imágenes locales, WebP animados y enlaces direct
 - Importación de enlaces directos y páginas wiki.gg con `#/media/File:…`.
 - Conservación de los fotogramas y el bucle de las imágenes animadas compatibles.
 - Descarga individual de cada GIF o descarga por lotes en un archivo ZIP.
+- Conversión en Web Worker con progreso por cuadro, cancelación y reintentos de descargas.
+- Validación de firmas de imagen y límites de 20 archivos, 25 MB por archivo,
+  16 megapíxeles por imagen, 120 cuadros y 24 megapíxeles acumulados por animación.
 - Interfaz adaptable a escritorio y móviles, sin dependencias de terceros.
 
-Los enlaces externos deben permitir solicitudes desde el navegador (CORS). El procesamiento de imágenes grandes o muchas imágenes depende de la memoria disponible en el equipo.
+Los enlaces externos deben permitir solicitudes desde el navegador (CORS). Las descargas
+temporales se reintentan hasta tres veces cuando hay errores de conexión o respuestas temporales
+del servidor; también puedes volver a intentar manualmente las conversiones fallidas.
 
 ## Estructura
 
@@ -22,6 +27,7 @@ Los enlaces externos deben permitir solicitudes desde el navegador (CORS). El pr
 └── src/
     ├── app.js
     ├── converter.js
+    ├── conversion-worker.js
     ├── gif-encoder.js
     └── zip.js
 ```
