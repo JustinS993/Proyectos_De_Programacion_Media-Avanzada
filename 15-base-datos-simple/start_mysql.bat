@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "MYSQL_BIN=C:\Program Files\MySQL\MySQL Server 9.5\bin\mysqld.exe"
-set "CFG=C:\Users\JUSTIN SEBASTIAN\Desktop\1\Proyectos_De_Programacion_Media-Avanzada\15-base-datos-simple\mysql-custom.ini"
+if not defined MYSQL_BIN set "MYSQL_BIN=C:\Program Files\MySQL\MySQL Server 9.5\bin\mysqld.exe"
+set "CFG=%~dp0mysql-custom.ini"
 
-"%MYSQL_BIN%" --defaults-file="%CFG%" --console
+"%MYSQL_BIN%" --defaults-file="%CFG%" --datadir="%~dp0mysql-data" --socket="%~dp0mysql.sock" --log-error="%~dp0mysql-error.log" --console

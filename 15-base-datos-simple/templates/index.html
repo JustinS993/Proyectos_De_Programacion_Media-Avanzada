@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gestor de usuarios</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="contenedor">
+    <header>
+      <p class="etiqueta">MySQL · CRUD</p>
+      <h1>Gestor de usuarios</h1>
+      <p class="subtitulo">Administra tus registros desde una interfaz sencilla.</p>
+    </header>
+
+    {% with mensajes = get_flashed_messages(with_categories=true) %}
+      {% for categoria, mensaje in mensajes %}
+        <p class="aviso {{ categoria }}" role="status">{{ mensaje }}</p>
+      {% endfor %}
+    {% endwith %}
+
+    <section class="panel">
+      <h2>{{ "Editar usuario" if usuario_edicion else "Agregar usuario" }}</h2>
+      <form method="post"
+            action="{{ url_for('guardar_edicion', usuario_id=usuario_edicion.id) if usuario_edicion else url_for('crear_usuario') }}">
+        <label for="nombre">Nombre</label>
+        <input id="nombre" name="nombre" maxlength="100" required
+               value="{{ usuario_edicion.nombre if usuario_edicion else '' }}">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" maxlength="150" required
+               value="{{ usuario_edicion.email if usuario_edicion else '' }}">
+        <label for="edad">Edad</label>
+        <input id="edad" name="edad" type="number" min="0" required
+               value="{{ usuario_edicion.edad if usuario_edicion else '' }}">
+        <div class="acciones">
+          <button type="submit">{{ "Guardar cambios" if usuario_edicion else "Agregar usuario" }}</button>
+          {% if usuario_edicion %}
+            <a class="boton secundario" href="{{ url_for('inicio') }}">Cancelar</a>
+          {% endif %}
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="titulo-lista">
+        <h2>Usuarios</h2>
+        <span>{{ usuarios|length }} registros</span>
+      </div>
+      {% if usuarios %}
+        <div class="tabla-contenedor">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Nombre</th><th>Email</th><th>Edad</th><th>Acciones</th></tr>
+            </thead>
+            <tbody>
+              {% for usuario in usuarios %}
+                <tr>
+                  <td>{{ usuario.id }}</td>
+                  <td>{{ usuario.nombre }}</td>
+                  <td>{{ usuario.email }}</td>
+                  <td>{{ usuario.edad }}</td>
+                  <td class="acciones-fila">
+                    <a href="{{ url_for('formulario_edicion', usuario_id=usuario.id) }}">Editar</a>
+                    <form method="post" action="{{ url_for('borrar_usuario', usuario_id=usuario.id) }}"
+                          onsubmit="return confirm('¿Seguro que deseas eliminar este usuario?');">
+                      <button class="enlace-peligro" type="submit">Eliminar</button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="vacio">Todavía no hay usuarios registrados.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>
