@@ -5,6 +5,7 @@
 # Python cache / virtual environments
 __pycache__/
 *.pyc
+*.egg-info/
 .venv/
 venv/
 
@@ -40,6 +41,7 @@ Thumbs.db
 
 # local env files
 .env*.local
+21-buscador-ia/.env
 
 # project-generated runtime data
 15-base-datos-simple/mysql-data/

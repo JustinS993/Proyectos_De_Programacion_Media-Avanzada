@@ -27,6 +27,7 @@ Repositorio con ejercicios prácticos de **Electiva V**, enfocados en interfaces
 | [`18-analisis-ventas`](./18-analisis-ventas) | Dashboard interactivo de ventas con Python, Streamlit, pandas y Plotly |
 | [`19-visualizacion-youtube`](./19-visualizacion-youtube) | Dashboard interactivo de videos en tendencia con Python, Streamlit, pandas y Plotly |
 | [`20-mesa-sonido-p5`](./20-mesa-sonido-p5) | Mesa de sonido interactiva con Python, p5.js y Web Audio API |
+| [`21-buscador-ia`](./21-buscador-ia) | Motor de búsqueda web por CLI con respuestas de OpenAI y fuentes citadas |
 
 ## Stack común
 
@@ -440,3 +441,11 @@ python server.py
 ```
 
 Abre <http://127.0.0.1:8000>. p5.js y las fuentes se cargan desde CDN, por lo que se requiere conexión a internet. Pulsa cualquier pad una vez para habilitar el audio en el navegador.
+
+---
+
+## 21 — Buscador IA (Python y CLI)
+
+Motor de búsqueda web que consulta DuckDuckGo y utiliza la API de OpenAI para sintetizar respuestas en español con referencias a las fuentes. Incluye un modo para mostrar resultados sin usar IA.
+
+Consulta los requisitos, la configuración de la API y los comandos de uso en [`21-buscador-ia/README.md`](./21-buscador-ia/README.md).
