@@ -18,7 +18,7 @@
 
         <div class="field-group">
           <label for="age">Age</label>
-          <input id="age" name="age" type="number" min="1" max="120" value="{{ user.age }}" required />
+          <input id="age" name="age" type="number" min="{{ min_age }}" max="{{ max_age }}" value="{{ user.age }}" required />
         </div>
 
         <div class="button-row">

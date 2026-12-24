@@ -27,7 +27,7 @@
 
       <div class="field-group">
         <label for="age">Age</label>
-        <input id="age" name="age" type="number" min="1" max="120" required />
+        <input id="age" name="age" type="number" min="{{ min_age }}" max="{{ max_age }}" required />
       </div>
 
       <button type="submit" class="primary-btn" {% if not db_available %}disabled{% endif %}>
