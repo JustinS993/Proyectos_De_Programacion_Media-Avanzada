@@ -1,16 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
-
-type TransactionType = 'income' | 'expense';
-
-interface Transaction {
-  id: string;
-  type: TransactionType;
-  category: string;
-  description: string;
-  amount: number;
-  date: string;
-}
+import { calculateTotals, loadTransactions, saveTransactions } from '../finance';
+import type { Transaction } from '../types';
 
 interface FinanceContextType {
   transactions: Transaction[];
@@ -25,8 +16,8 @@ const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
 
 export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [transactions, setTransactions] = useState<Transaction[]>(() => {
-    const saved = localStorage.getItem('finance-transactions');
-    if (saved) return JSON.parse(saved);
+    const saved = loadTransactions(localStorage);
+    if (saved) return saved;
     return [
       { id: crypto.randomUUID(), type: 'income', category: 'Salario', description: 'Pago mensual', amount: 3000, date: new Date().toISOString().split('T')[0] },
       { id: crypto.randomUUID(), type: 'expense', category: 'Comida', description: 'Mercado', amount: 150, date: new Date().toISOString().split('T')[0] },
@@ -37,7 +28,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
   });
 
   useEffect(() => {
-    localStorage.setItem('finance-transactions', JSON.stringify(transactions));
+    saveTransactions(localStorage, transactions);
   }, [transactions]);
 
   const addTransaction = (transaction: Omit<Transaction, 'id'>) => {
@@ -49,14 +40,7 @@ export const FinanceProvider: React.FC<{ children: ReactNode }> = ({ children })
     setTransactions(transactions.filter(t => t.id !== id));
   };
 
-  const totalIncome = transactions
-    .filter(t => t.type === 'income')
-    .reduce((sum, t) => sum + t.amount, 0);
-  
-  const totalExpenses = transactions
-    .filter(t => t.type === 'expense')
-    .reduce((sum, t) => sum + t.amount, 0);
-  
+  const { income: totalIncome, expenses: totalExpenses } = calculateTotals(transactions);
   const balance = totalIncome - totalExpenses;
 
   return (

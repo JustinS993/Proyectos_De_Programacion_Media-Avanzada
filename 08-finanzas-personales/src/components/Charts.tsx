@@ -1,6 +1,7 @@
 import React from 'react';
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { useFinance } from '../context/FinanceContext';
+import { formatCategoryLabel } from '../finance';
 
 const COLORS = ['#22c55e', '#ef4444', '#3b82f6', '#f59e0b', '#8b5cf6', '#06b6d4'];
 
@@ -59,12 +60,12 @@ const Charts: React.FC = () => {
               cx="50%"
               cy="50%"
               labelLine={false}
-              label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
+              label={({ name, percent }) => formatCategoryLabel(name, percent)}
               outerRadius={80}
               fill="#8884d8"
               dataKey="value"
             >
-              {categoryData.map((entry, index) => (
+              {categoryData.map((_, index) => (
                 <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
               ))}
             </Pie>
