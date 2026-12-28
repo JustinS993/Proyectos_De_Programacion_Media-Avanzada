@@ -17,42 +17,12 @@ Aplicación de notas con autenticación, soporte para Markdown, carpetas y búsq
 ## Configuración
 
 1. **Crea un proyecto en Supabase**: https://supabase.com
-2. **Crea las tablas en Supabase**:
-   ```sql
-   -- Tabla de carpetas
-   create table folders (
-     id uuid default gen_random_uuid() primary key,
-     created_at timestamp default now() not null,
-     name text not null,
-     user_id uuid references auth.users not null
-   );
-
-   -- Tabla de notas
-   create table notes (
-     id uuid default gen_random_uuid() primary key,
-     created_at timestamp default now() not null,
-     title text not null,
-     content text default '',
-     folder_id uuid references folders on delete set null,
-     user_id uuid references auth.users not null,
-     updated_at timestamp default now() not null
-   );
-
-   -- Habilita RLS
-   alter table folders enable row level security;
-   alter table notes enable row level security;
-
-   -- Políticas de seguridad
-   create policy "Usuarios pueden ver sus carpetas" on folders for select using (auth.uid() = user_id);
-   create policy "Usuarios pueden crear carpetas" on folders for insert with check (auth.uid() = user_id);
-   create policy "Usuarios pueden actualizar sus carpetas" on folders for update using (auth.uid() = user_id);
-   create policy "Usuarios pueden borrar sus carpetas" on folders for delete using (auth.uid() = user_id);
-
-   create policy "Usuarios pueden ver sus notas" on notes for select using (auth.uid() = user_id);
-   create policy "Usuarios pueden crear notas" on notes for insert with check (auth.uid() = user_id);
-   create policy "Usuarios pueden actualizar sus notas" on notes for update using (auth.uid() = user_id);
-   create policy "Usuarios pueden borrar sus notas" on notes for delete using (auth.uid() = user_id);
+2. **Aplica el esquema y las políticas RLS** desde la raíz del proyecto:
+   ```bash
+   npx supabase link --project-ref <project-ref>
+   npx supabase db push
    ```
+   La migración repetible está en `supabase/migrations/`.
 
 3. **Configura tus variables de entorno**:
    Copia `.env.example` a `.env` y agrega tus credenciales de Supabase:
@@ -74,7 +44,10 @@ Aplicación de notas con autenticación, soporte para Markdown, carpetas y búsq
 ## Validación
 
 - `npm run build`: compila TypeScript y genera la aplicación de producción.
-- `npm run lint`: actualmente no puede ejecutarse porque el proyecto usa ESLint 9, que requiere un archivo de configuración `eslint.config.js`, `eslint.config.mjs` o `eslint.config.cjs`, y este repositorio no incluye ninguno. ESLint termina con el error “ESLint couldn't find an eslint.config.(js|mjs|cjs) file.” Para habilitar el lint hay que añadir una configuración flat de ESLint.
+- `npm test`: ejecuta pruebas unitarias para registro, inicio y cierre de sesión.
+- `npm run test:db`: ejecuta pruebas pgTAP de CRUD y aislamiento RLS (requiere Supabase local iniciado con `npx supabase start`).
+- `npm run lint`: valida los archivos TypeScript con la configuración flat de ESLint.
+- `npx supabase db push`: aplica las migraciones del directorio `supabase/migrations` al proyecto vinculado.
 
 ## Tecnologías
 

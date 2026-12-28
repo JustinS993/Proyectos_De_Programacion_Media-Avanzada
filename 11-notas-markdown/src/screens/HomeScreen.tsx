@@ -63,17 +63,15 @@ export const HomeScreen: React.FC = () => {
   })
   const saveDraftRef = useRef<() => Promise<boolean>>(async () => true)
 
-  const currentDraft: NoteDraft = {
-    noteId: selectedNote?.id || null,
-    title: editTitle,
-    content: editContent,
-    folderId: editFolderId,
-    isNew: isNewNote,
-    isEditing,
-  }
-
   useEffect(() => {
-    draftRef.current = currentDraft
+    draftRef.current = {
+      noteId: selectedNote?.id || null,
+      title: editTitle,
+      content: editContent,
+      folderId: editFolderId,
+      isNew: isNewNote,
+      isEditing,
+    }
   }, [selectedNote?.id, editTitle, editContent, editFolderId, isNewNote, isEditing])
 
   useEffect(() => {
@@ -185,7 +183,14 @@ export const HomeScreen: React.FC = () => {
 
   useEffect(() => {
     if (!isEditing || (!isNewNote && !selectedNote)) return
-    const signature = draftSignature(currentDraft)
+    const signature = draftSignature({
+      noteId: selectedNote?.id || null,
+      title: editTitle,
+      content: editContent,
+      folderId: editFolderId,
+      isNew: isNewNote,
+      isEditing,
+    })
     if (signature === lastSavedSignature.current) return
     setSaveStatus('pending')
     setEditorError(null)
@@ -201,7 +206,7 @@ export const HomeScreen: React.FC = () => {
         saveTimer.current = null
       }
     }
-  }, [isEditing, isNewNote, selectedNote?.id, editTitle, editContent, editFolderId])
+  }, [isEditing, isNewNote, selectedNote, editTitle, editContent, editFolderId])
 
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current)
@@ -310,6 +315,15 @@ export const HomeScreen: React.FC = () => {
     await Promise.allSettled([fetchNotes(), fetchFolders()])
   }
 
+  const handleSignOut = async () => {
+    setActionError(null)
+    try {
+      await signOut()
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'No se pudo cerrar la sesión.')
+    }
+  }
+
   const visibleNotes = (searchResults ?? notes).filter((note) => (
     selectedFolderId ? note.folder_id === selectedFolderId : true
   ))
@@ -321,7 +335,7 @@ export const HomeScreen: React.FC = () => {
           <div className="flex items-center justify-between mb-4">
             <h1 className="text-2xl font-bold text-gray-800">Notas</h1>
             <button
-              onClick={signOut}
+              onClick={() => void handleSignOut()}
               className="px-4 py-2 text-sm text-gray-600 hover:text-red-600 font-medium"
             >
               Cerrar Sesión
@@ -421,7 +435,7 @@ export const HomeScreen: React.FC = () => {
                 <button onClick={() => void retryLoad()} className="underline mt-1">Reintentar</button>
               </div>
             )}
-            {!searchLoading && !searchError && !dataLoading && visibleNotes.length === 0 && (
+            {!searchLoading && !searchError && !dataError && !dataLoading && visibleNotes.length === 0 && (
               <p className="text-sm text-gray-500 px-3 py-2">
                 {searchQuery.trim() ? 'No se encontraron notas.' : 'Todavía no hay notas.'}
               </p>

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { signIn as authenticate, signOut as endSession, signUp as register } from '../lib/auth'
 import type { User } from '@supabase/supabase-js'
 import type { Note, Folder } from '../types'
 
@@ -171,18 +172,15 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [fetchFolders, fetchNotes, replaceFolders, replaceNotes])
 
   const signUp = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signUp({ email, password })
-    if (error) throw error
+    await register(supabase, email, password)
   }
 
   const signIn = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) throw error
+    await authenticate(supabase, email, password)
   }
 
   const signOut = async () => {
-    const { error } = await supabase.auth.signOut()
-    if (error) throw error
+    await endSession(supabase)
   }
 
   const createNote = async (title: string, content: string, folderId: string | null = null) => {
